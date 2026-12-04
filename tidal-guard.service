@@ -1,0 +1,29 @@
+[Unit]
+Description=tidal-guard: re-add TIDAL tracks lost to album re-releases
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=tidalguard
+Group=tidalguard
+EnvironmentFile=/etc/tidal-guard/secrets.env
+Environment=TIDAL_GUARD_CONFIG=/etc/tidal-guard/config.toml
+ExecStart=/opt/tidal-guard/venv/bin/python /opt/tidal-guard/tidal_guard.py run
+TimeoutStartSec=15min
+
+# sandbox
+StateDirectory=tidal-guard
+StateDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryMax=256M
+IPAddressDeny=169.254.169.254

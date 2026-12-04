@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+venv/
+.venv/
+secrets.env
+tidal-session.json
+state.json

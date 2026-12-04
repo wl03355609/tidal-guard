@@ -1,0 +1,38 @@
+# /etc/tidal-guard/config.toml
+# Secrets (Discord bot token / webhook URL) go in /etc/tidal-guard/secrets.env, not here.
+
+# What to do when TIDAL replaces a release:
+#   "ask"    post the list in Discord; re-add only after a ✅ reaction (❌ = skip)   <- needs the bot
+#   "auto"   re-add right away, then post what was done
+#   "notify" only post what happened; never change the library
+mode = "ask"
+
+state_dir = "/var/lib/tidal-guard"
+
+# Full library scan interval. The timer runs every 10 min, but between scans it only
+# checks Discord reactions (cheap), so approvals apply within ~10 min.
+scan_every_hours = 6
+
+watch_favorite_tracks = true
+watch_favorite_albums = true
+# "own" = every playlist the account owner created, "none", or a list of playlist UUIDs:
+# watch_playlists = ["0f3c...-uuid", "..."]
+watch_playlists = "own"
+
+ask_expire_days = 7        # unanswered proposals are dropped after this
+give_up_after_days = 30    # keep looking for a re-release this long
+
+# Which TIDAL connection to use:
+#   "tidalapi"  unofficial library, device-link login (works with every mode)
+#   "official"  TIDAL's developer API (developer.tidal.com); read-only, so mode must be "notify"
+backend = "tidalapi"
+
+[tidal]                    # only for backend = "official"
+client_id = ""             # from the developer.tidal.com dashboard
+redirect_uri = ""          # exactly as registered there, e.g. "https://localhost/tidal-callback"
+country_code = ""          # optional; defaults to the account's country
+
+[discord]
+channel_id = ""            # right-click the channel > Copy Channel ID (Developer Mode on)
+approver_user_ids = []     # e.g. ["123456789012345678"]; empty = anyone in the channel
+mention_user_id = ""       # ping this user when there's something to approve
