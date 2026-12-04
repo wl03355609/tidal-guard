@@ -14,6 +14,7 @@ Modes (config `mode`):
 Commands:
   login         one-time TIDAL device login (open the printed link on any device)
   run           what the timer calls: poll Discord approvals, scan if due
+  loop          run forever, every TIDAL_GUARD_INTERVAL seconds (default 600); for Docker
   scan          force a scan now
   status        show snapshot / pending / unresolved counts
   test-discord  send a test message
@@ -81,7 +82,7 @@ def norm_title(s: str) -> str:
 
 
 def norm_base(s: str) -> str:
-    """Album/release title with edition tags removed: 'Wild (Deluxe Edition)' -> 'wild'."""
+    """Album/release title with edition tags removed: 'Horizon (Deluxe Edition)' -> 'horizon'."""
     s = _fold(s)
     words = "|".join(EDITION_WORDS)
     s = re.sub(rf"[\(\[][^\)\]]*\b({words})\b[^\)\]]*[\)\]]", "", s)
@@ -796,6 +797,8 @@ def load_config(path: Path) -> dict:
         cfg.update(user)
         cfg["discord"].update(disc)
         cfg["tidal"].update(tid)
+    if os.environ.get("TIDAL_GUARD_STATE_DIR"):
+        cfg["state_dir"] = os.environ["TIDAL_GUARD_STATE_DIR"]
     if cfg["mode"] not in ("auto", "ask", "notify"):
         raise SystemExit(f"mode must be auto, ask or notify (got {cfg['mode']!r})")
     if cfg["backend"] not in ("tidalapi", "official"):
@@ -820,7 +823,7 @@ def make_tidal(cfg: dict):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["login", "run", "scan", "status", "test-discord"])
+    ap.add_argument("command", choices=["login", "run", "scan", "loop", "status", "test-discord"])
     ap.add_argument("-c", "--config", default=os.environ.get("TIDAL_GUARD_CONFIG", "/etc/tidal-guard/config.toml"))
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args(argv)
@@ -849,22 +852,32 @@ def main(argv=None) -> int:
         }, indent=1))
         return 0
 
-    tidal = make_tidal(cfg)
     if a.command == "login":
-        tidal.login_interactive()
+        make_tidal(cfg).login_interactive()
         print("Logged in to TIDAL. Session saved.")
         return 0
+    if a.command == "loop":
+        return loop(cfg, discord)
+    return run_once(cfg, discord, force_scan=a.command == "scan")
 
+
+LOGIN_HINT = os.environ.get("TIDAL_GUARD_LOGIN_HINT", "sudo /opt/tidal-guard/run login")
+
+
+def run_once(cfg: dict, discord: "Discord", force_scan: bool = False) -> int:
+    """One pass: check Discord approvals, then scan if due. 0 = ok, 2 = not logged in."""
+    state = State(Path(cfg["state_dir"]))
+    tidal = make_tidal(cfg)
+    flag = Path(cfg["state_dir"]) / "login-expired-notified"
     if not tidal.load():
-        flag = Path(cfg["state_dir"]) / "login-expired-notified"
         if not flag.exists():
             discord.send(embed={"title": "tidal-guard: TIDAL login expired",
-                                "description": "Run `sudo /opt/tidal-guard/run login` on the server.",
+                                "description": f"Run `{LOGIN_HINT}` to log in again.",
                                 "color": 0xE74C3C})
             flag.touch()
         log.error("not logged in; run the login command")
         return 2
-    (Path(cfg["state_dir"]) / "login-expired-notified").unlink(missing_ok=True)
+    flag.unlink(missing_ok=True)
 
     g = Guard(cfg, tidal, discord, state)
     try:
@@ -872,10 +885,31 @@ def main(argv=None) -> int:
         if applied:
             log.info("applied %d approved item(s)", applied)
         due = time.time() - state.data["last_scan"] >= cfg["scan_every_hours"] * 3600
-        if a.command == "scan" or due:
+        if force_scan or due:
             log.info("scan result: %s", g.scan())
     finally:
         tidal.save()  # persist refreshed tokens
+    return 0
+
+
+def loop(cfg: dict, discord: "Discord", interval: float | None = None, stop=None) -> int:
+    """Run forever (Docker's replacement for the systemd timer). Stops cleanly on SIGTERM/SIGINT."""
+    import signal
+    import threading
+
+    interval = interval or float(os.environ.get("TIDAL_GUARD_INTERVAL", "600"))
+    stop = stop or threading.Event()
+    if threading.current_thread() is threading.main_thread():
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: stop.set())
+    log.info("tidal-guard loop: every %ds, mode %s, backend %s", interval, cfg["mode"], cfg["backend"])
+    while not stop.is_set():
+        try:
+            run_once(cfg, discord)
+        except Exception:  # noqa: BLE001 - one bad pass must not kill the container
+            log.exception("pass failed; will retry next interval")
+        stop.wait(interval)
+    log.info("stopped")
     return 0
 
 

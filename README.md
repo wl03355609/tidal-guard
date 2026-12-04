@@ -1,6 +1,6 @@
 # tidal-guard
 
-Brings back TIDAL tracks and albums that disappear when an artist takes a release down and re-publishes it. For example, KATSEYE pulled *Wild* and re-uploaded it with "Unloveu" added, and every track from it fell out of people's favorites.
+Brings back TIDAL tracks and albums that disappear when an artist takes a release down and re-publishes it. For example, an artist pulls an album and re-uploads it with a bonus track added; TIDAL gives every track a new ID, and the old ones quietly drop out of your favorites and playlists.
 
 ## How it works
 
@@ -22,7 +22,7 @@ In every mode, each item links to the new track or album on TIDAL; on a phone th
 Playlist tracks go back **at the same position**. If no replacement exists yet (the re-upload can lag a few days), it keeps checking for 30 days and tells you once.
 
 **Limits**
-- It only protects what was in a snapshot, so things lost before the first run (like *Wild*) must be re-added by hand once.
+- It only protects what was in a snapshot, so tracks lost before the first run must be re-added by hand once.
 - Re-added favorites show today's "date added".
 - It uses `tidalapi`, an unofficial library. If TIDAL changes its API, run `pip install -U tidalapi` in the venv.
 
@@ -69,6 +69,42 @@ journalctl -u tidal-guard -n 50
 If TIDAL ever logs it out, the bot posts **"TIDAL login expired"**. Fix it by running `login` again.
 
 The TIDAL login is stored in `/var/lib/tidal-guard/` (`tidal-session.json` for tidalapi, `tidal-official-token.json` for the official API; mode 600, readable only by the `tidalguard` user). Nobody types a TIDAL password anywhere.
+
+## Run with Docker
+
+Instead of the systemd setup above, you can run the prebuilt image (`linux/amd64` and `linux/arm64`) from GitHub's container registry. Do the Discord step first.
+
+1. In an empty folder, download the compose file and the example config:
+
+   ```bash
+   curl -LO https://raw.githubusercontent.com/wl03355609/tidal-guard/main/docker-compose.yml
+   curl -L -o config.toml https://raw.githubusercontent.com/wl03355609/tidal-guard/main/config.example.toml
+   ```
+
+2. Edit `config.toml`: set `mode`, `backend` and the `[tidal]` / `[discord]` values. Leave `state_dir` alone; in Docker it is always `/data`.
+3. Create `.env` next to it with your secrets (it is read by compose, never baked into the image):
+
+   ```
+   DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/...
+   DISCORD_BOT_TOKEN=
+   TIDAL_CLIENT_SECRET=
+   ```
+
+4. Test Discord, log in once, take the first snapshot, then start it:
+
+   ```bash
+   docker compose run --rm tidal-guard test-discord
+   docker compose run --rm tidal-guard login
+   docker compose run --rm tidal-guard scan
+   docker compose up -d
+   ```
+
+   - `backend = "tidalapi"`: `login` prints a `link.tidal.com` code to approve.
+   - `backend = "official"`: `login` prints a link; sign in, then paste the address your browser lands on (`https://localhost/...?code=...`) back into the terminal.
+
+The container checks Discord every 10 minutes (`TIDAL_GUARD_INTERVAL`, in seconds) and scans the library every `scan_every_hours`. The TIDAL login and snapshot live in the `tidal-guard-data` volume, so `docker compose pull && docker compose up -d` upgrades without logging in again. Check on it with `docker compose logs -f` or `docker compose run --rm tidal-guard status`.
+
+To build the image yourself instead, uncomment `build: .` in `docker-compose.yml` and run `docker compose build`.
 
 ## TIDAL's official API (optional, notify only)
 

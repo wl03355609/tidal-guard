@@ -7,24 +7,24 @@ from pathlib import Path
 import tidal_guard as tg
 
 
-def trk(id, title, album, isrc=None, available=True, artists=("KATSEYE",), aids=(9,), dur=180, album_tracks=6):
+def trk(id, title, album, isrc=None, available=True, artists=("Nova",), aids=(9,), dur=180, album_tracks=6):
     return {"id": id, "title": title, "version": None, "artists": list(artists), "artist_ids": list(aids),
             "album": album, "album_id": id // 100, "album_tracks": album_tracks, "isrc": isrc, "duration": dur,
             "explicit": False, "available": available}
 
 
 def alb(id, title, n, available=True, rd="2026-01-01"):
-    return {"id": id, "title": title, "artists": ["KATSEYE"], "artist_ids": [9], "num_tracks": n,
+    return {"id": id, "title": title, "artists": ["Nova"], "artist_ids": [9], "num_tracks": n,
             "release_date": rd, "available": available}
 
 
 class FakeTidal:
     def __init__(self):
-        self.fav_tracks = [trk(1, "Gnarly", "Wild", "ISRC1"), trk(2, "Gabriela", "Wild", "ISRC2"),
+        self.fav_tracks = [trk(1, "Daylight", "Horizon", "ISRC1"), trk(2, "Echoes", "Horizon", "ISRC2"),
                            trk(3, "Other Song", "Something", "ISRC3", artists=("Someone",), aids=(5,))]
-        self.fav_albums = [alb(10, "Wild", 6)]
+        self.fav_albums = [alb(10, "Horizon", 6)]
         self.playlists = {"pl1": {"name": "Gym", "tracks": [trk(3, "Other Song", "Something", "ISRC3"),
-                                                              trk(1, "Gnarly", "Wild", "ISRC1")]}}
+                                                              trk(1, "Daylight", "Horizon", "ISRC1")]}}
         self.gone_tracks, self.gone_albums = set(), set()
         self.catalog = {}  # isrc -> list
         self.search = []
@@ -49,18 +49,18 @@ class FakeTidal:
     def fav_remove_album(self, aid): self.writes.append(("alb-", aid)); return True
     def playlist_replace(self, pid, o, n, i): self.writes.append(("pl", pid, o, n, i)); return True
 
-    def take_down_wild(self):
-        """KATSEYE re-releases Wild with a new track: old IDs vanish everywhere."""
-        self.fav_tracks = [t for t in self.fav_tracks if t["album"] != "Wild"]
+    def take_down_album(self):
+        """Nova re-releases Horizon with a new track: old IDs vanish everywhere."""
+        self.fav_tracks = [t for t in self.fav_tracks if t["album"] != "Horizon"]
         self.fav_albums = []
         self.playlists["pl1"]["tracks"] = [t for t in self.playlists["pl1"]["tracks"] if t["id"] != 1]
         self.gone_tracks |= {1, 2}
         self.gone_albums |= {10}
-        self.catalog = {"ISRC1": [trk(1, "Gnarly", "Wild", "ISRC1", available=False),
-                                  trk(101, "Gnarly", "Wild", "ISRC1", album_tracks=7),
-                                  trk(501, "Gnarly", "Gnarly", "ISRC1", album_tracks=1)],
-                        "ISRC2": [trk(102, "Gabriela", "Wild", "ISRC2", album_tracks=7)]}
-        self.albums_by_artist = [alb(11, "Wild", 7, rd="2026-11-01"), alb(12, "Gnarly", 1)]
+        self.catalog = {"ISRC1": [trk(1, "Daylight", "Horizon", "ISRC1", available=False),
+                                  trk(101, "Daylight", "Horizon", "ISRC1", album_tracks=7),
+                                  trk(501, "Daylight", "Daylight", "ISRC1", album_tracks=1)],
+                        "ISRC2": [trk(102, "Echoes", "Horizon", "ISRC2", album_tracks=7)]}
+        self.albums_by_artist = [alb(11, "Horizon", 7, rd="2026-11-01"), alb(12, "Daylight", 1)]
 
 
 class FakeDiscord(tg.Discord):
@@ -92,15 +92,15 @@ def make(mode, ask=True, approvers=()):
 
 class Normalise(unittest.TestCase):
     def test_base(self):
-        self.assertEqual(tg.norm_base("Wild (Deluxe Edition)"), "wild")
-        self.assertEqual(tg.norm_base("Wild - 2026 Remaster"), "wild")
+        self.assertEqual(tg.norm_base("Horizon (Deluxe Edition)"), "horizon")
+        self.assertEqual(tg.norm_base("Horizon - 2026 Remaster"), "horizon")
         self.assertEqual(tg.norm_base("SIS (Soft Is Strong)"), "sis soft is strong")
 
     def test_search_fallback_is_strict(self):
-        old = trk(1, "Gnarly", "Wild", dur=150)
-        wrong_artist = trk(7, "Gnarly", "Wild", artists=("Cover Band",), aids=(77,), dur=150)
-        wrong_len = trk(8, "Gnarly", "Wild", dur=200)
-        right = trk(9, "GNARLY", "Wild", dur=151)
+        old = trk(1, "Daylight", "Horizon", dur=150)
+        wrong_artist = trk(7, "Daylight", "Horizon", artists=("Cover Band",), aids=(77,), dur=150)
+        wrong_len = trk(8, "Daylight", "Horizon", dur=200)
+        right = trk(9, "DAYLIGHT", "Horizon", dur=151)
         self.assertEqual(tg.pick_track_replacement(old, [wrong_artist, wrong_len, right], by_isrc=False)["id"], 9)
         self.assertIsNone(tg.pick_track_replacement(old, [wrong_artist, wrong_len], by_isrc=False))
 
@@ -126,16 +126,41 @@ class Paging(unittest.TestCase):
         self.assertEqual([t.id for t in got], [1, 2, 3])
 
 
+class Container(unittest.TestCase):
+    def test_loop_survives_failures_and_stops(self):
+        import threading
+        from unittest import mock
+        stop, calls = threading.Event(), []
+
+        def fake_run_once(cfg, discord):
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("TIDAL hiccup")   # first pass fails
+            if len(calls) == 3:
+                stop.set()                            # e.g. SIGTERM from `docker stop`
+
+        with mock.patch.object(tg, "run_once", fake_run_once):
+            rc = tg.loop({"mode": "notify", "backend": "official"}, None, interval=0.01, stop=stop)
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(calls), 3)
+
+    def test_state_dir_env_override(self):
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"TIDAL_GUARD_STATE_DIR": "/data"}):
+            self.assertEqual(tg.load_config(Path("/nonexistent.toml"))["state_dir"], "/data")
+
+
 class Flow(unittest.TestCase):
     def test_first_scan_is_baseline_only(self):
         g, t, d, st, _ = make("auto")
         self.assertEqual(g.scan()["proposals"], 0)
         self.assertEqual(t.writes, [])
 
-    def test_auto_puts_wild_back(self):
+    def test_auto_puts_album_back(self):
         g, t, d, st, clock = make("auto")
         g.scan()
-        t.take_down_wild()
+        t.take_down_album()
         clock[0] += 7 * 3600
         r = g.scan()
         self.assertEqual(r["proposals"], 4)  # 2 fav tracks, 1 album, 1 playlist entry
@@ -160,14 +185,14 @@ class Flow(unittest.TestCase):
 
     def test_notify_changes_nothing(self):
         g, t, d, st, _ = make("notify", ask=False)
-        g.scan(); t.take_down_wild()
+        g.scan(); t.take_down_album()
         self.assertEqual(g.scan()["proposals"], 4)
         self.assertEqual(t.writes, [])
         self.assertEqual(g.scan()["proposals"], 0)  # not re-announced
 
     def test_ask_waits_for_approval(self):
         g, t, d, st, clock = make("ask", approvers=["FRIEND"])
-        g.scan(); t.take_down_wild(); g.scan()
+        g.scan(); t.take_down_album(); g.scan()
         self.assertEqual(t.writes, [])
         self.assertEqual(len(st.data["pending"]), 1)
         mid = next(iter(st.data["pending"]))
@@ -182,7 +207,7 @@ class Flow(unittest.TestCase):
 
     def test_ask_skip_and_expire(self):
         g, t, d, st, clock = make("ask")
-        g.scan(); t.take_down_wild(); g.scan()
+        g.scan(); t.take_down_album(); g.scan()
         mid = next(iter(st.data["pending"]))
         d.reactions[(mid, tg.NO)] = {"FRIEND"}
         g.poll()
@@ -192,13 +217,13 @@ class Flow(unittest.TestCase):
     def test_unresolved_then_found_later(self):
         g, t, d, st, clock = make("auto")
         g.scan()
-        t.take_down_wild()
+        t.take_down_album()
         t.catalog, t.albums_by_artist = {}, []          # re-release not live yet
         r = g.scan()
         self.assertEqual(r["proposals"], 0)
         self.assertEqual(r["unresolved"], 4)
         self.assertIn("no replacement found yet", d.sent[-1][1]["title"])
-        t.take_down_wild()                               # now it's up
+        t.take_down_album()                               # now it's up
         clock[0] += 86400
         self.assertEqual(g.scan()["proposals"], 4)
         self.assertEqual(st.data["unresolved"], {})
@@ -207,25 +232,25 @@ class Flow(unittest.TestCase):
         g, t, d, st, clock = make("auto")
         g.scan()
         t.fav_tracks[0] = {**t.fav_tracks[0], "available": False, "isrc": None}  # greyed out, no ISRC
-        t.catalog = {"ISRC1": [trk(101, "Gnarly", "Wild", "ISRC1", album_tracks=7)]}
+        t.catalog = {"ISRC1": [trk(101, "Daylight", "Horizon", "ISRC1", album_tracks=7)]}
         g.scan()
         self.assertIn(("fav+", 101), t.writes)          # ISRC remembered from the earlier snapshot
         self.assertIn(("fav-", 1), t.writes)            # and the dead entry removed
 
     def test_notify_message_links_new_versions(self):
         g, t, d, st, _ = make("notify", ask=False)
-        g.scan(); t.take_down_wild(); g.scan()
+        g.scan(); t.take_down_album(); g.scan()
         desc = d.sent[-1][1]["description"]
-        self.assertIn("[Gnarly](https://tidal.com/browse/track/101)", desc)
-        self.assertIn("[Gabriela](https://tidal.com/browse/track/102)", desc)
-        self.assertIn("[Wild](https://tidal.com/browse/album/11)", desc)
+        self.assertIn("[Daylight](https://tidal.com/browse/track/101)", desc)
+        self.assertIn("[Echoes](https://tidal.com/browse/track/102)", desc)
+        self.assertIn("[Horizon](https://tidal.com/browse/album/11)", desc)
         self.assertIn("Tap a link", d.sent[-1][1]["footer"]["text"])
 
     def test_unresolved_has_search_link(self):
         g, t, d, st, _ = make("notify", ask=False)
-        g.scan(); t.take_down_wild(); t.catalog, t.albums_by_artist = {}, []
+        g.scan(); t.take_down_album(); t.catalog, t.albums_by_artist = {}, []
         g.scan()
-        self.assertIn("(https://listen.tidal.com/search?q=KATSEYE%20Gnarly)", d.sent[-1][1]["description"])
+        self.assertIn("(https://listen.tidal.com/search?q=Nova%20Daylight)", d.sent[-1][1]["description"])
 
     def test_undescribed_item_has_no_search_link(self):
         g, t, d, st, _ = make("notify", ask=False)
@@ -280,7 +305,7 @@ class Flow(unittest.TestCase):
     def test_one_failing_lookup_does_not_stop_the_scan(self):
         g, t, d, st, clock = make("auto")
         g.scan()
-        t.take_down_wild()
+        t.take_down_album()
 
         def boom(*_a):
             raise RuntimeError("TIDAL API GET /searchResults -> 400")
@@ -288,16 +313,16 @@ class Flow(unittest.TestCase):
         t.tracks_by_isrc = lambda isrc: boom() if isrc == "ISRC1" else orig(isrc)
         t.search_tracks = boom
         r = g.scan()                                        # must not raise
-        self.assertIn(("fav+", 102), t.writes)              # Gabriela still handled
+        self.assertIn(("fav+", 102), t.writes)              # Echoes still handled
         self.assertIn(("alb+", 11), t.writes)
-        self.assertNotIn(("fav+", 101), t.writes)           # Gnarly's lookups all failed
+        self.assertNotIn(("fav+", 101), t.writes)           # Daylight's lookups all failed
         self.assertIn("fav_track:favorites:1", st.data["unresolved"])
         self.assertGreaterEqual(r["unresolved"], 1)
 
     def test_failed_availability_check_is_retried_next_scan(self):
         g, t, d, st, clock = make("auto")
         g.scan()
-        t.take_down_wild()
+        t.take_down_album()
         real = t.track_gone
         t.track_gone = lambda tid: (_ for _ in ()).throw(RuntimeError("503"))
         t.album_gone = lambda aid: (_ for _ in ()).throw(RuntimeError("503"))
@@ -314,7 +339,7 @@ class Flow(unittest.TestCase):
 
     def test_state_roundtrip(self):
         g, t, d, st, clock = make("ask")
-        g.scan(); t.take_down_wild(); g.scan()
+        g.scan(); t.take_down_album(); g.scan()
         st2 = tg.State(st.dir)
         self.assertEqual(len(st2.data["pending"]), 1)
 

@@ -1,0 +1,17 @@
+services:
+  tidal-guard:
+    image: ghcr.io/wl03355609/tidal-guard:latest
+    # build: .                      # or build the image yourself instead of pulling it
+    restart: unless-stopped
+    env_file: .env                  # DISCORD_WEBHOOK_URL / DISCORD_BOT_TOKEN / TIDAL_CLIENT_SECRET
+    environment:
+      TZ: UTC
+      # TIDAL_GUARD_INTERVAL: "600" # seconds between passes (full scans follow scan_every_hours)
+    volumes:
+      - ./config.toml:/config/config.toml:ro
+      - tidal-guard-data:/data      # TIDAL login + snapshot; keep it across upgrades
+    stdin_open: true                # needed for the one-time `login`
+    tty: true
+
+volumes:
+  tidal-guard-data:

@@ -27,7 +27,7 @@ def album_res(id, title, n, rd="2026-11-01", availability=("STREAM",)):
             "relationships": {"artists": {"data": [{"id": "9", "type": "artists"}]}}}
 
 
-ARTIST = {"id": "9", "type": "artists", "attributes": {"name": "KATSEYE"}}
+ARTIST = {"id": "9", "type": "artists", "attributes": {"name": "Nova"}}
 
 
 class FakeHttp:
@@ -110,7 +110,7 @@ class Auth(unittest.TestCase):
     def test_expired_token_is_refreshed_and_kept_if_not_rotated(self):
         h = FakeHttp()
         h.token_reply = {"access_token": "AT2", "expires_in": 3600}
-        h.routes["/tracks/1"] = {"data": track_res(1, "Gnarly", "I1")}
+        h.routes["/tracks/1"] = {"data": track_res(1, "Daylight", "I1")}
         t = adapter(h)
         t.tok["expires_at"] = 0
         t.track_gone(1)
@@ -138,7 +138,7 @@ class Reads(unittest.TestCase):
         h = FakeHttp()
         p = "/userCollectionTracks/me/relationships/items"
         h.routes[p] = {"data": [{"id": "1", "type": "tracks", "meta": {"addedAt": "x"}}],
-                       "included": [track_res(1, "Gnarly", "I1", album_id=10), album_res(10, "Wild", 6), ARTIST],
+                       "included": [track_res(1, "Daylight", "I1", album_id=10), album_res(10, "Horizon", 6), ARTIST],
                        "links": {"self": p, "next": p + "?page[cursor]=c2"}}
         h.routes[p + "?page[cursor]=c2"] = {
             "data": [{"id": "2", "type": "tracks"}, {"id": "7", "type": "videos"}],  # 2 not included = taken down
@@ -146,8 +146,8 @@ class Reads(unittest.TestCase):
         t = adapter(h)
         fav = t.favorite_tracks()
         self.assertEqual([x["id"] for x in fav], [1, 2])
-        self.assertEqual(fav[0], {"id": 1, "title": "Gnarly", "version": None, "artists": ["KATSEYE"],
-                                  "artist_ids": [9], "album": "Wild", "album_id": 10, "album_tracks": 6,
+        self.assertEqual(fav[0], {"id": 1, "title": "Daylight", "version": None, "artists": ["Nova"],
+                                  "artist_ids": [9], "album": "Horizon", "album_id": 10, "album_tracks": 6,
                                   "isrc": "I1", "duration": 150, "explicit": False, "available": True})
         self.assertFalse(fav[1]["available"])
         first_q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(h.calls[0][1]).query))
@@ -162,10 +162,10 @@ class Reads(unittest.TestCase):
 
     def test_isrc_lookup(self):
         h = FakeHttp()
-        h.routes["/tracks"] = {"data": [track_res(101, "Gnarly", "I1", album_id=11)],
-                               "included": [album_res(11, "Wild", 7), ARTIST]}
+        h.routes["/tracks"] = {"data": [track_res(101, "Daylight", "I1", album_id=11)],
+                               "included": [album_res(11, "Horizon", 7), ARTIST]}
         got = adapter(h).tracks_by_isrc("I1")
-        self.assertEqual((got[0]["id"], got[0]["album"], got[0]["album_tracks"]), (101, "Wild", 7))
+        self.assertEqual((got[0]["id"], got[0]["album"], got[0]["album_tracks"]), (101, "Horizon", 7))
         q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(h.calls[-1][1]).query))
         self.assertEqual(q["filter[isrc]"], "I1")
 
@@ -183,7 +183,7 @@ class Reads(unittest.TestCase):
 
     def test_429_waits_and_retries(self):
         h = FakeHttp()
-        h.routes["/tracks/1"] = {"data": track_res(1, "Gnarly", "I1")}
+        h.routes["/tracks/1"] = {"data": track_res(1, "Daylight", "I1")}
         h.queue["/tracks/1"] = [(429, {"Retry-After": "2"}, b"")]
         waits = []
         t = adapter(h)
@@ -195,7 +195,7 @@ class Reads(unittest.TestCase):
         h = FakeHttp()
         h.routes["/tracks/1/relationships/replacement"] = {
             "data": {"id": "101", "type": "tracks"},
-            "included": [track_res(101, "Gnarly", "I1", album_id=11), album_res(11, "Wild", 7), ARTIST]}
+            "included": [track_res(101, "Daylight", "I1", album_id=11), album_res(11, "Horizon", 7), ARTIST]}
         t = adapter(h)
         self.assertEqual(t.official_replacement("fav_track", 1)["id"], 101)
         self.assertIsNone(t.official_replacement("fav_track", 2))  # 404 -> none
@@ -215,20 +215,20 @@ class Search(unittest.TestCase):
     def test_search_tracks_uses_filter_query(self):
         h = FakeHttp()
         h.routes["/searchResults"] = search_doc("tracks", [102, 101], [
-            track_res(101, "Gnarly", "I1", album_id=11), track_res(102, "Gnarly (Live)", "I9"),
-            album_res(11, "Wild", 7), ARTIST])
-        got = adapter(h).search_tracks("KATSEYE Gnarly")
+            track_res(101, "Daylight", "I1", album_id=11), track_res(102, "Daylight (Live)", "I9"),
+            album_res(11, "Horizon", 7), ARTIST])
+        got = adapter(h).search_tracks("Nova Daylight")
         self.assertEqual([t["id"] for t in got], [102, 101])           # TIDAL's rank order kept
-        self.assertEqual(got[1]["album"], "Wild")
+        self.assertEqual(got[1]["album"], "Horizon")
         u = urllib.parse.urlparse(h.calls[-1][1])
         q = dict(urllib.parse.parse_qsl(u.query))
         self.assertEqual(u.path, "/v2/searchResults")                    # not /searchResults/<query>/...
-        self.assertEqual(q["filter[query]"], "KATSEYE Gnarly")
+        self.assertEqual(q["filter[query]"], "Nova Daylight")
         self.assertEqual(q["include"], "tracks,tracks.artists,tracks.albums")
 
     def test_search_falls_back_when_nested_include_rejected(self):
         h = FakeHttp()
-        h.routes["/searchResults"] = search_doc("tracks", [101], [track_res(101, "Gnarly", "I1")])
+        h.routes["/searchResults"] = search_doc("tracks", [101], [track_res(101, "Daylight", "I1")])
         h.queue["/searchResults"] = [(400, {}, b'{"errors":[{"code":"INVALID_INCLUDE"}]}')]
         self.assertEqual([t["id"] for t in adapter(h).search_tracks("x")], [101])
         q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(h.calls[-1][1]).query))
@@ -236,9 +236,9 @@ class Search(unittest.TestCase):
 
     def test_search_albums(self):
         h = FakeHttp()
-        h.routes["/searchResults"] = search_doc("albums", [11], [album_res(11, "Wild", 7), ARTIST])
-        got = adapter(h).search_albums("KATSEYE Wild")
-        self.assertEqual((got[0]["id"], got[0]["num_tracks"], got[0]["artists"]), (11, 7, ["KATSEYE"]))
+        h.routes["/searchResults"] = search_doc("albums", [11], [album_res(11, "Horizon", 7), ARTIST])
+        got = adapter(h).search_albums("Nova Horizon")
+        self.assertEqual((got[0]["id"], got[0]["num_tracks"], got[0]["artists"]), (11, 7, ["Nova"]))
         q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(h.calls[-1][1]).query))
         self.assertEqual(q["include"], "albums,albums.artists")
 
@@ -264,12 +264,12 @@ class Paging(unittest.TestCase):
         h = FakeHttp()
         h.routes["/userCollectionTracks/me/relationships/items"] = {
             "data": [{"id": "1", "type": "tracks"}, {"id": "50", "type": "tracks"}],
-            "included": [track_res(50, "Fine", "I50")]}               # 1 = old Wild track, not served any more
+            "included": [track_res(50, "Fine", "I50")]}               # 1 = old Horizon track, not served any more
         h.routes["/userCollectionAlbums/me/relationships/items"] = {"data": []}
         h.routes["/playlists"] = {"data": []}
         h.routes["/tracks/1/relationships/replacement"] = {
             "data": {"id": "101", "type": "tracks"},
-            "included": [track_res(101, "Gnarly", "I1", album_id=11), album_res(11, "Wild", 7), ARTIST]}
+            "included": [track_res(101, "Daylight", "I1", album_id=11), album_res(11, "Horizon", 7), ARTIST]}
         d = tempfile.mkdtemp()
         cfg = tg.load_config(Path(d) / "none.toml")
         cfg.update(mode="notify", state_dir=d)
@@ -283,7 +283,7 @@ class Paging(unittest.TestCase):
         g = tg.Guard(cfg, adapter(h), D(), tg.State(Path(d)))
         self.assertEqual(g.scan()["proposals"], 1)                  # no baseline needed
         self.assertIn("https://tidal.com/browse/track/101", sent[-1]["description"])
-        self.assertIn("**Gnarly** — KATSEYE", sent[-1]["description"])  # named after the re-release
+        self.assertIn("**Daylight** — Nova", sent[-1]["description"])  # named after the re-release
 
 
 class Wiring(unittest.TestCase):
@@ -305,7 +305,7 @@ class Wiring(unittest.TestCase):
         h = FakeHttp()
         p = "/userCollectionTracks/me/relationships/items"
         h.routes[p] = {"data": [{"id": "1", "type": "tracks"}],
-                       "included": [track_res(1, "Gnarly", "I1", album_id=10), album_res(10, "Wild", 6), ARTIST]}
+                       "included": [track_res(1, "Daylight", "I1", album_id=10), album_res(10, "Horizon", 6), ARTIST]}
         h.routes["/userCollectionAlbums/me/relationships/items"] = {"data": []}
         h.routes["/playlists"] = {"data": []}
         t = adapter(h)
@@ -321,12 +321,12 @@ class Wiring(unittest.TestCase):
 
         g = tg.Guard(cfg, t, D(), tg.State(Path(d)))
         g.scan()                                   # baseline
-        h.routes[p] = {"data": [], "included": []}  # Wild taken down: Gnarly vanishes
+        h.routes[p] = {"data": [], "included": []}  # Horizon taken down: Daylight vanishes
         h.routes["/tracks/1/relationships/replacement"] = {
             "data": {"id": "101", "type": "tracks"},
-            "included": [track_res(101, "Gnarly", "I1", album_id=11), album_res(11, "Wild", 7), ARTIST]}
+            "included": [track_res(101, "Daylight", "I1", album_id=11), album_res(11, "Horizon", 7), ARTIST]}
         self.assertEqual(g.scan()["proposals"], 1)
-        self.assertIn("[Gnarly](https://tidal.com/browse/track/101)", sent[-1]["description"])
+        self.assertIn("[Daylight](https://tidal.com/browse/track/101)", sent[-1]["description"])
         self.assertIn("TIDAL's replacement link", sent[-1]["description"])
         self.assertFalse([c for c in h.calls if c[0] != "GET" and "oauth2" not in c[1]])  # read-only
 

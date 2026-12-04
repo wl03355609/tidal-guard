@@ -5,3 +5,5 @@ venv/
 secrets.env
 tidal-session.json
 state.json
+.env
+/config.toml
